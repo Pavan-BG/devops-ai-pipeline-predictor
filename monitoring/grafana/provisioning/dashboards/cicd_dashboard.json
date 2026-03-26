@@ -1,0 +1,178 @@
+{
+  "__inputs": [],
+  "__requires": [],
+  "annotations": { "list": [] },
+  "description": "CI/CD Pipeline Failure Prediction Dashboard",
+  "editable": true,
+  "fiscalYearStartMonth": 0,
+  "graphTooltip": 0,
+  "id": null,
+  "links": [],
+  "panels": [
+    {
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "fieldConfig": {
+        "defaults": {
+          "color": { "mode": "thresholds" },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              { "color": "green", "value": null },
+              { "color": "yellow", "value": 0.5 },
+              { "color": "red", "value": 0.7 }
+            ]
+          },
+          "unit": "percentunit",
+          "min": 0,
+          "max": 1
+        }
+      },
+      "gridPos": { "h": 6, "w": 6, "x": 0, "y": 0 },
+      "id": 1,
+      "options": {
+        "orientation": "auto",
+        "reduceOptions": { "calcs": ["lastNotNull"] },
+        "showThresholdLabels": false,
+        "showThresholdMarkers": true
+      },
+      "title": "Current Failure Probability",
+      "type": "gauge",
+      "targets": [
+        {
+          "expr": "cicd_failure_probability",
+          "legendFormat": "{{branch}}"
+        }
+      ]
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "fieldConfig": {
+        "defaults": { "color": { "mode": "palette-classic" }, "unit": "short" }
+      },
+      "gridPos": { "h": 6, "w": 6, "x": 6, "y": 0 },
+      "id": 2,
+      "options": {
+        "legend": { "displayMode": "list", "placement": "bottom" },
+        "tooltip": { "mode": "single" }
+      },
+      "title": "Tests Passed vs Failed",
+      "type": "timeseries",
+      "targets": [
+        {
+          "expr": "cicd_tests_passed_total",
+          "legendFormat": "Passed - {{branch}}"
+        },
+        {
+          "expr": "cicd_tests_failed_total",
+          "legendFormat": "Failed - {{branch}}"
+        }
+      ]
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "fieldConfig": {
+        "defaults": { "unit": "s" }
+      },
+      "gridPos": { "h": 6, "w": 6, "x": 12, "y": 0 },
+      "id": 3,
+      "title": "Pipeline Stage Duration",
+      "type": "timeseries",
+      "targets": [
+        {
+          "expr": "cicd_test_duration_seconds",
+          "legendFormat": "Test Duration - {{branch}}"
+        },
+        {
+          "expr": "cicd_build_duration_seconds",
+          "legendFormat": "Build Duration - {{branch}}-{{stage}}"
+        }
+      ]
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "fieldConfig": {
+        "defaults": { "unit": "percent", "min": 0, "max": 100 }
+      },
+      "gridPos": { "h": 6, "w": 6, "x": 18, "y": 0 },
+      "id": 4,
+      "title": "Test Coverage %",
+      "type": "gauge",
+      "options": {
+        "reduceOptions": { "calcs": ["lastNotNull"] },
+        "orientation": "auto"
+      },
+      "targets": [
+        {
+          "expr": "cicd_test_coverage_percent",
+          "legendFormat": "{{branch}}"
+        }
+      ]
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "fieldConfig": {
+        "defaults": { "color": { "mode": "palette-classic" } }
+      },
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 6 },
+      "id": 5,
+      "title": "Failure Probability Over Time",
+      "type": "timeseries",
+      "options": {
+        "legend": { "displayMode": "list", "placement": "bottom" },
+        "tooltip": { "mode": "single" }
+      },
+      "targets": [
+        {
+          "expr": "cicd_failure_probability",
+          "legendFormat": "Failure Prob - {{branch}}"
+        }
+      ]
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "fieldConfig": {
+        "defaults": { "color": { "mode": "palette-classic" } }
+      },
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 6 },
+      "id": 6,
+      "title": "Pipeline Run Outcomes",
+      "type": "timeseries",
+      "targets": [
+        {
+          "expr": "increase(cicd_pipeline_runs_total{outcome=\"success\"}[1h])",
+          "legendFormat": "Success - {{branch}}"
+        },
+        {
+          "expr": "increase(cicd_pipeline_runs_total{outcome=\"failure\"}[1h])",
+          "legendFormat": "Failure - {{branch}}"
+        }
+      ]
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "fieldConfig": {
+        "defaults": { "color": { "mode": "palette-classic" } }
+      },
+      "gridPos": { "h": 6, "w": 12, "x": 0, "y": 14 },
+      "id": 7,
+      "title": "Dependency Errors",
+      "type": "timeseries",
+      "targets": [
+        {
+          "expr": "cicd_dependency_errors_total",
+          "legendFormat": "Dep Errors - {{branch}}"
+        }
+      ]
+    }
+  ],
+  "refresh": "30s",
+  "schemaVersion": 38,
+  "tags": ["cicd", "devops", "ml", "pipeline"],
+  "templating": { "list": [] },
+  "time": { "from": "now-24h", "to": "now" },
+  "timepicker": {},
+  "timezone": "browser",
+  "title": "CI/CD Pipeline — ML Failure Prediction",
+  "uid": "cicd-ml-failure-prediction",
+  "version": 1
+}

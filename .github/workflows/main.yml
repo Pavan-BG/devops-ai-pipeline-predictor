@@ -1,0 +1,207 @@
+name: CI/CD Pipeline with ML Failure Prediction
+
+on:
+  push:
+    branches: [ main, develop ]
+  pull_request:
+    branches: [ main ]
+  workflow_dispatch:
+
+env:
+  PYTHON_VERSION: "3.11"
+  IMAGE_NAME: devops-ai-demo
+
+jobs:
+  # ── Stage 1: Checkout & Setup ──────────────────────────────────────────────
+  setup:
+    name: "Stage 1 — Checkout & Dependency Install"
+    runs-on: ubuntu-latest
+    outputs:
+      run_id: ${{ github.run_id }}
+      start_time: ${{ steps.timer.outputs.start }}
+    steps:
+      - name: Record start time
+        id: timer
+        run: echo "start=$(date +%s)" >> $GITHUB_OUTPUT
+
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python ${{ env.PYTHON_VERSION }}
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+
+      - name: Install application dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r app/requirements.txt
+
+      - name: Install ML/monitoring dependencies
+        run: |
+          pip install pytest pytest-cov scikit-learn pandas numpy flask requests
+
+      - name: Cache pip packages
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/pip
+          key: ${{ runner.os }}-pip-${{ hashFiles('**/requirements.txt') }}
+
+  # ── Stage 2: Test ─────────────────────────────────────────────────────────
+  test:
+    name: "Stage 2 — Run Tests & Coverage"
+    runs-on: ubuntu-latest
+    needs: setup
+    outputs:
+      tests_passed: ${{ steps.pytest.outputs.passed }}
+      tests_failed: ${{ steps.pytest.outputs.failed }}
+      coverage: ${{ steps.pytest.outputs.coverage }}
+      test_duration: ${{ steps.pytest.outputs.duration }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+
+      - name: Install dependencies
+        run: |
+          pip install -r app/requirements.txt
+          pip install pytest pytest-cov
+
+      - name: Run pytest with coverage
+        id: pytest
+        run: |
+          START=$(date +%s)
+          set +e
+          python -m pytest app/tests/ \
+            --tb=short \
+            --cov=app \
+            --cov-report=term-missing \
+            --cov-report=xml:coverage.xml \
+            -v 2>&1 | tee pytest_output.txt
+          EXIT_CODE=$?
+          END=$(date +%s)
+
+          PASSED=$(grep -oP '\d+(?= passed)' pytest_output.txt | tail -1 || echo 0)
+          FAILED=$(grep -oP '\d+(?= failed)' pytest_output.txt | tail -1 || echo 0)
+          COVERAGE=$(grep -oP '\d+(?=%)' pytest_output.txt | tail -1 || echo 0)
+          DURATION=$((END - START))
+
+          echo "passed=${PASSED}" >> $GITHUB_OUTPUT
+          echo "failed=${FAILED}" >> $GITHUB_OUTPUT
+          echo "coverage=${COVERAGE}" >> $GITHUB_OUTPUT
+          echo "duration=${DURATION}" >> $GITHUB_OUTPUT
+
+          exit $EXIT_CODE
+
+      - name: Upload coverage report
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: coverage-report
+          path: coverage.xml
+
+  # ── Stage 3: Build Docker Image ───────────────────────────────────────────
+  build:
+    name: "Stage 3 — Docker Build"
+    runs-on: ubuntu-latest
+    needs: test
+    outputs:
+      build_duration: ${{ steps.build.outputs.duration }}
+      image_size: ${{ steps.build.outputs.size }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build Docker image
+        id: build
+        run: |
+          START=$(date +%s)
+          docker build -f docker/Dockerfile -t ${{ env.IMAGE_NAME }}:${{ github.sha }} .
+          EXIT=$?
+          END=$(date +%s)
+          DURATION=$((END - START))
+          SIZE=$(docker image inspect ${{ env.IMAGE_NAME }}:${{ github.sha }} \
+            --format='{{.Size}}' 2>/dev/null || echo 0)
+
+          echo "duration=${DURATION}" >> $GITHUB_OUTPUT
+          echo "size=${SIZE}" >> $GITHUB_OUTPUT
+          exit $EXIT
+
+      - name: Save Docker image artifact
+        run: |
+          docker save ${{ env.IMAGE_NAME }}:${{ github.sha }} | gzip > image.tar.gz
+
+      - name: Upload image artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: docker-image
+          path: image.tar.gz
+          retention-days: 1
+
+  # ── Stage 4: ML Failure Prediction ────────────────────────────────────────
+  predict:
+    name: "Stage 4 — ML Failure Prediction Check"
+    runs-on: ubuntu-latest
+    needs: [test, build]
+    if: always()
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+
+      - name: Install ML dependencies
+        run: pip install scikit-learn pandas numpy joblib requests
+
+      - name: Run failure prediction
+        id: prediction
+        env:
+          TESTS_PASSED: ${{ needs.test.outputs.tests_passed }}
+          TESTS_FAILED: ${{ needs.test.outputs.tests_failed }}
+          TEST_COVERAGE: ${{ needs.test.outputs.coverage }}
+          TEST_DURATION: ${{ needs.test.outputs.test_duration }}
+          BUILD_DURATION: ${{ needs.build.outputs.build_duration }}
+          BRANCH: ${{ github.ref_name }}
+          RUN_NUMBER: ${{ github.run_number }}
+          SLACK_WEBHOOK: ${{ secrets.SLACK_WEBHOOK_URL }}
+          ALERT_EMAIL: ${{ secrets.ALERT_EMAIL }}
+        run: |
+          # Ensure ml-model and alert dirs are importable (hyphen → sys.path)
+          PYTHONPATH="${PYTHONPATH}:ml-model:alert" python scripts/run_prediction_in_ci.py
+
+  # ── Stage 5: Deploy (simulated) ───────────────────────────────────────────
+  deploy:
+    name: "Stage 5 — Deploy"
+    runs-on: ubuntu-latest
+    needs: [test, build, predict]
+    if: github.ref == 'refs/heads/main' && needs.test.result == 'success' && needs.build.result == 'success'
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Download Docker image
+        uses: actions/download-artifact@v4
+        with:
+          name: docker-image
+
+      - name: Load and run container (simulated deploy)
+        run: |
+          docker load < image.tar.gz
+          docker run -d \
+            --name devops-ai-demo \
+            -p 5000:5000 \
+            ${{ env.IMAGE_NAME }}:${{ github.sha }}
+          sleep 5
+          curl -f http://localhost:5000/health && echo "✅ Deploy successful"
+          docker stop devops-ai-demo
+
+      - name: Log successful deployment
+        run: |
+          echo "Deployment of ${{ github.sha }} to production environment completed."
+          echo "Branch: ${{ github.ref_name }}"
+          echo "Run: ${{ github.run_number }}"

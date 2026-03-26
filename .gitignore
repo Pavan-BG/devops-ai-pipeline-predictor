@@ -1,0 +1,56 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+venv/
+env/
+.venv/
+*.egg-info/
+dist/
+build/
+.eggs/
+
+# ML artefacts (tracked separately or regenerated)
+ml-model/best_model.pkl
+ml-model/preprocessor.pkl
+ml-model/model_metrics.json
+ml-model/feature_importances.json
+
+# Data (generated locally or via pipeline)
+data/pipeline_logs_dataset.csv
+data/live_pipeline_runs.csv
+
+# Environment
+.env
+*.env.local
+
+# Docker
+.docker/
+
+# Test & coverage
+.pytest_cache/
+.coverage
+coverage.xml
+htmlcov/
+*.coveragerc
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Logs
+*.log
+logs/
+
+# Temp
+*.tar.gz
+*.zip
+image.tar.gz
