@@ -31,22 +31,24 @@ jobs:
         uses: actions/setup-python@v5
         with:
           python-version: ${{ env.PYTHON_VERSION }}
-          cache: pip
 
-      - name: Install application dependencies
+      - name: Install all dependencies
         run: |
           python -m pip install --upgrade pip
-          pip install -r app/requirements.txt
+          pip install \
+            flask==3.0.3 \
+            gunicorn==22.0.0 \
+            scikit-learn==1.5.2 \
+            pandas==2.2.3 \
+            numpy==1.26.4 \
+            joblib==1.4.2 \
+            requests==2.32.3 \
+            pytest==8.3.3 \
+            pytest-cov==6.0.0
 
-      - name: Install ML/monitoring dependencies
+      - name: Verify installs
         run: |
-          pip install pytest pytest-cov scikit-learn pandas numpy flask requests
-
-      - name: Cache pip packages
-        uses: actions/cache@v4
-        with:
-          path: ~/.cache/pip
-          key: ${{ runner.os }}-pip-${{ hashFiles('**/requirements.txt') }}
+          python -c "import sklearn, pandas, numpy, joblib, flask; print('All dependencies OK')"
 
   # ── Stage 2: Test ─────────────────────────────────────────────────────────
   test:
@@ -65,12 +67,10 @@ jobs:
         uses: actions/setup-python@v5
         with:
           python-version: ${{ env.PYTHON_VERSION }}
-          cache: pip
 
       - name: Install dependencies
         run: |
-          pip install -r app/requirements.txt
-          pip install pytest pytest-cov
+          pip install flask==3.0.3 pytest==8.3.3 pytest-cov==6.0.0
 
       - name: Run pytest with coverage
         id: pytest
@@ -95,6 +95,11 @@ jobs:
           echo "failed=${FAILED}" >> $GITHUB_OUTPUT
           echo "coverage=${COVERAGE}" >> $GITHUB_OUTPUT
           echo "duration=${DURATION}" >> $GITHUB_OUTPUT
+
+          echo "Tests Passed  : ${PASSED}"
+          echo "Tests Failed  : ${FAILED}"
+          echo "Coverage      : ${COVERAGE}%"
+          echo "Duration      : ${DURATION}s"
 
           exit $EXIT_CODE
 
@@ -129,6 +134,8 @@ jobs:
 
           echo "duration=${DURATION}" >> $GITHUB_OUTPUT
           echo "size=${SIZE}" >> $GITHUB_OUTPUT
+          echo "Build Duration: ${DURATION}s"
+          echo "Image Size    : ${SIZE} bytes"
           exit $EXIT
 
       - name: Save Docker image artifact
@@ -157,30 +164,53 @@ jobs:
           python-version: ${{ env.PYTHON_VERSION }}
 
       - name: Install ML dependencies
-        run: pip install scikit-learn pandas numpy joblib requests
+        run: |
+          pip install scikit-learn==1.5.2 pandas==2.2.3 numpy==1.26.4 joblib==1.4.2 flask==3.0.3 requests==2.32.3
 
-      - name: Run failure prediction
+      - name: Generate training dataset
+        run: |
+          echo "Generating 2000-row synthetic pipeline log dataset..."
+          python data/generate_dataset.py
+
+      - name: Train ML model (Random Forest, Logistic Regression, Gradient Boosting)
+        run: |
+          echo "Training and evaluating all 3 candidate models..."
+          PYTHONPATH="ml-model:alert" python ml-model/train_model.py
+
+      - name: Run failure prediction on this pipeline run
         id: prediction
         env:
-          TESTS_PASSED: ${{ needs.test.outputs.tests_passed }}
-          TESTS_FAILED: ${{ needs.test.outputs.tests_failed }}
-          TEST_COVERAGE: ${{ needs.test.outputs.coverage }}
-          TEST_DURATION: ${{ needs.test.outputs.test_duration }}
-          BUILD_DURATION: ${{ needs.build.outputs.build_duration }}
-          BRANCH: ${{ github.ref_name }}
-          RUN_NUMBER: ${{ github.run_number }}
-          SLACK_WEBHOOK: ${{ secrets.SLACK_WEBHOOK_URL }}
-          ALERT_EMAIL: ${{ secrets.ALERT_EMAIL }}
+          TESTS_PASSED:      ${{ needs.test.outputs.tests_passed }}
+          TESTS_FAILED:      ${{ needs.test.outputs.tests_failed }}
+          TEST_COVERAGE:     ${{ needs.test.outputs.coverage }}
+          TEST_DURATION:     ${{ needs.test.outputs.test_duration }}
+          BUILD_DURATION:    ${{ needs.build.outputs.build_duration }}
+          BRANCH:            ${{ github.ref_name }}
+          RUN_NUMBER:        ${{ github.run_number }}
+          SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_URL }}
+          ALERT_EMAIL:       ${{ secrets.ALERT_EMAIL }}
         run: |
-          # Ensure ml-model and alert dirs are importable (hyphen → sys.path)
-          PYTHONPATH="${PYTHONPATH}:ml-model:alert" python scripts/run_prediction_in_ci.py
+          echo "Running ML prediction on THIS pipeline run's actual metrics..."
+          PYTHONPATH="ml-model:alert" python scripts/run_prediction_in_ci.py
+
+      - name: Write job summary
+        if: always()
+        run: |
+          echo "## Stage 4 — ML Failure Prediction Complete" >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+          echo "- Dataset: 2000 synthetic pipeline runs generated" >> $GITHUB_STEP_SUMMARY
+          echo "- Models trained: Random Forest, Logistic Regression, Gradient Boosting" >> $GITHUB_STEP_SUMMARY
+          echo "- Prediction ran against this run's real metrics" >> $GITHUB_STEP_SUMMARY
 
   # ── Stage 5: Deploy (simulated) ───────────────────────────────────────────
   deploy:
     name: "Stage 5 — Deploy"
     runs-on: ubuntu-latest
     needs: [test, build, predict]
-    if: github.ref == 'refs/heads/main' && needs.test.result == 'success' && needs.build.result == 'success'
+    if: |
+      github.ref == 'refs/heads/main' &&
+      needs.test.result == 'success' &&
+      needs.build.result == 'success'
     steps:
       - uses: actions/checkout@v4
 
@@ -189,19 +219,21 @@ jobs:
         with:
           name: docker-image
 
-      - name: Load and run container (simulated deploy)
+      - name: Load and verify container
         run: |
           docker load < image.tar.gz
           docker run -d \
             --name devops-ai-demo \
             -p 5000:5000 \
             ${{ env.IMAGE_NAME }}:${{ github.sha }}
-          sleep 5
-          curl -f http://localhost:5000/health && echo "✅ Deploy successful"
+          echo "Waiting for app to start..."
+          sleep 8
+          curl -f http://localhost:5000/health && echo "✅ App is healthy — deploy successful"
           docker stop devops-ai-demo
 
-      - name: Log successful deployment
+      - name: Deployment summary
         run: |
-          echo "Deployment of ${{ github.sha }} to production environment completed."
-          echo "Branch: ${{ github.ref_name }}"
-          echo "Run: ${{ github.run_number }}"
+          echo "## ✅ Deployment Successful" >> $GITHUB_STEP_SUMMARY
+          echo "- Commit: \`${{ github.sha }}\`" >> $GITHUB_STEP_SUMMARY
+          echo "- Branch: \`${{ github.ref_name }}\`" >> $GITHUB_STEP_SUMMARY
+          echo "- Run: #${{ github.run_number }}" >> $GITHUB_STEP_SUMMARY
